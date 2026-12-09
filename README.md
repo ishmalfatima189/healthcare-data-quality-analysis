@@ -1,46 +1,39 @@
-# Healthcare Data Quality and Statistics
+# Healthcare Data Quality and Machine Learning
 
-An R-based data science project covering healthcare-style data exploration, cleaning, descriptive statistics, transformation, visualization, and introductory supervised machine learning.
+An educational R project demonstrating a complete workflow for healthcare-style data: synthetic data generation, data exploration, data cleaning, descriptive statistics, preprocessing, transformation, visualization, supervised classification, and unsupervised clustering.
 
-> **Dataset notice:** The dataset is synthetically generated for educational use. It contains no real patient records and must not be used for diagnosis, treatment, readmission decisions, or any clinical purpose.
+> **Dataset and safety notice:** This project generates synthetic data by default. It does not contain real patient records and is not a medical tool. Its outputs must not be used for diagnosis, treatment, or real-world readmission decisions.
 
-## Project Overview
+## Project Features
 
-The project uses a synthetic dataset with 123 rows (120 generated records plus 3 duplicate rows) and 8 columns. It explores common data quality issues and demonstrates a basic analysis workflow in R.
+- Generates a reproducible synthetic dataset with a fixed random seed.
+- Introduces common data-quality issues such as missing values, inconsistent readmission labels, invalid numerical values, and duplicate records.
+- Explores dataset dimensions, sample records, summaries, and variable distributions.
+- Calculates mean, median, mode, range, variance, and standard deviation.
+- Removes duplicate rows, standardizes labels, handles invalid values, and imputes missing numerical values with medians.
+- Creates Z-scores, a simple exploratory risk score, and age groups.
+- Produces exploratory data visualizations.
+- Trains and compares Logistic Regression and Decision Tree classifiers for readmission-status classification.
+- Evaluates classification using confusion matrices, accuracy, precision, recall, and F1-score.
+- Uses K-Means clustering and the elbow method to explore groups in the numeric measurements.
+- Saves datasets, predictions, model comparison, and cluster summaries as CSV files.
 
-### Dataset fields
+## Dataset
+
+The default script generates 300 synthetic records and appends 5 duplicate rows for data-cleaning practice. It includes these columns:
 
 | Variable | Description |
 |---|---|
 | PatientID | Record identifier |
 | Age | Patient age |
 | Gender | Gender category |
-| BloodPressure | Recorded blood pressure value |
-| CholesterolLevel | Recorded cholesterol value |
-| HospitalStayDays | Hospital stay duration |
-| ReadmissionStatus | Yes/No label |
-| Diagnosis | Diagnosis category |
+| BloodPressure | Simulated blood-pressure value |
+| CholesterolLevel | Simulated cholesterol value |
+| HospitalStayDays | Simulated hospital stay duration |
+| ReadmissionStatus | Simulated Yes/No outcome, with deliberately inconsistent labels |
+| Diagnosis | Simulated diagnosis category |
 
-## Workflow
-
-1. Inspect dataset dimensions, structure, sample records, and summaries.
-2. Explore categorical and numerical variables.
-3. Calculate mean, median, mode, range, variance, and standard deviation.
-4. Identify missing values, invalid values, inconsistent labels, and duplicate rows.
-5. Remove exact duplicate rows and apply the project's cleaning rules.
-6. Impute missing numerical values using medians.
-7. Create standardized variables, a simple risk score, and age groups.
-8. Generate exploratory plots.
-9. Train and compare Logistic Regression and Decision Tree classifiers.
-10. Evaluate models using confusion matrices, accuracy, precision, recall, and F1-score.
-
-## Machine Learning
-
-The classification target is `ReadmissionStatus`. The input features are Age, Gender, BloodPressure, CholesterolLevel, HospitalStayDays, and Diagnosis. PatientID is excluded because it is an identifier.
-
-The script uses a stratified 80/20 train-test split with a fixed random seed. Two models are compared: Logistic Regression and Decision Tree.
-
-See [RESULTS.md](RESULTS.md) for the recorded test metrics and their interpretation.
+The generator deliberately adds missing values, invalid numeric entries, inconsistent labels, and duplicate records so the cleaning workflow can be demonstrated.
 
 ## Repository Structure
 
@@ -56,33 +49,59 @@ healthcare-data-quality-analysis/
 ## Requirements
 
 - R
-- R package: `dplyr`
-- R package: `rpart`
+- R packages: `dplyr` and `rpart`
 
-The analysis script checks for these packages and offers to install them if they are missing.
+Install packages if needed:
+
+```r
+install.packages("dplyr")
+install.packages("rpart")
+```
 
 ## How to Run
 
-1. Open RStudio.
-2. Run `R/generate_synthetic_healthcare_data.R` to create `healthcare_data.csv` in the working directory.
-3. Run `R/healthcare_data_quality_analysis.R`.
-4. When prompted, select the generated `healthcare_data.csv` file.
-5. Review the console output and plots. The script also writes cleaned data, model comparison, and prediction CSV files to the current working directory.
+1. Clone or download this repository.
+2. Open RStudio.
+3. Set the working directory to the repository folder.
+4. Open and run `R/healthcare_data_quality_analysis.R`.
+5. The script generates its own synthetic dataset by default because `USE_OWN_DATA <- FALSE`.
+6. Review the Console output and Plots pane.
+7. Open the `outputs/` folder to inspect the generated CSV files.
 
-## Important Limitations
+### Using an existing CSV dataset
 
-- The dataset is synthetic and small.
-- Readmission labels are randomly generated; meaningful predictive relationships may not exist.
-- The recorded test set contains only a small number of positive examples, so metrics are unstable.
-- In this version, median imputation is performed before the train-test split. This can cause data leakage because information from the full dataset influences preprocessing. A future version should estimate imputation values on training data only and apply them to the test data.
-- These models are coursework demonstrations, not validated medical prediction tools.
+The script contains a `USE_OWN_DATA` setting near the top. It is set to `FALSE` by default. If you intentionally want to load your own compatible `healthcare_data.csv`, change it to `TRUE` and run the script again. The CSV must contain the eight columns listed above.
+
+The separate `generate_synthetic_healthcare_data.R` file is retained as an additional dataset-generation exercise; it is not required for the default run of the main analysis script.
+
+## Output Files
+
+The main script creates an `outputs/` directory and saves:
+
+- `healthcare_data_raw.csv` — generated raw dataset.
+- `healthcare_cleaned_data.csv` — cleaned and preprocessed records.
+- `healthcare_model_comparison.csv` — classification metrics for both models.
+- `healthcare_model_predictions.csv` — actual and predicted test labels.
+- `healthcare_kmeans_clusters.csv` — patient rows with cluster assignments.
+- `healthcare_kmeans_cluster_summary.csv` — summary of measurements by cluster.
+
+It also saves `healthcare_transformed_data.csv` in the working directory.
+
+## Methodology and Limitations
+
+- The dataset is synthetic and generated for learning purposes.
+- The simulated readmission outcome is generated from a formula and should not be interpreted as a real clinical relationship.
+- Median imputation is performed before the train-test split in this version. This can cause data leakage because information from the full dataset influences preprocessing. A future improvement is to estimate imputation values using training data only, then apply them to the test data.
+- The chosen K-Means cluster labels are algorithmic groupings, not medical diagnoses.
+- Model performance on synthetic data does not establish clinical validity or real-world predictive ability.
+
+## Results
+
+The script calculates metrics and writes them to `outputs/healthcare_model_comparison.csv` each time it runs. See [RESULTS.md](RESULTS.md) for notes about interpreting these outputs.
 
 ## Future Improvements
 
-- Move preprocessing inside a training-only workflow to prevent leakage.
-- Use cross-validation and more robust evaluation on a larger, appropriately licensed dataset.
-- Add clearer visual summaries and compare additional baseline models.
-
-## Author
-
-BS Data Science student — COMSATS University Islamabad
+- Move imputation and other learned preprocessing steps inside the training-only workflow.
+- Add cross-validation and more robust evaluation.
+- Save plots as image files for easier portfolio review.
+- Add a reproducible project environment and automated checks.

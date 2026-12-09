@@ -1,174 +1,121 @@
 # ============================================================
 # PROJECT: Healthcare Data Quality and Statistics
-# COURSE: Data Science Fundamentals
-# PROGRAM: BS Data Science
-# FINAL LAB PROJECT
-#
-# This file combines the original midterm analysis with the
-# additional machine learning implementation required for
-# the final project.
-#
-# Dataset: healthcare_data.csv
-# Note: This is a small, synthetically generated teaching
-# dataset. It must not be used for real medical decisions.
 # ============================================================
-
-
-# ------------------------------------------------------------
-# 0. LOAD REQUIRED PACKAGE AND DATASET
-# ------------------------------------------------------------
-
-if (!requireNamespace("dplyr", quietly = TRUE)) {
-  install.packages("dplyr")
-}
+USE_OWN_DATA <- FALSE
 library(dplyr)
-
-if (!requireNamespace("rpart", quietly = TRUE)) {
-  install.packages("rpart")
-}
 library(rpart)
+dir.create("outputs", showWarnings = FALSE)
 
-cat("========================================\n")
-cat("PROJECT: Healthcare Data Quality and Statistics\n")
-cat("COURSE: Data Science Fundamentals\n")
-cat("========================================\n")
+# 1. DATA GENERATION / LOADING
+generate_healthcare_data <- function(n = 300, seed = 42) {
+  set.seed(seed)
+  PatientID <- 1:n
+  Age <- round(runif(n, 18, 90))
+  Gender <- sample(c("Male", "Female"), n, replace = TRUE)
+  BloodPressure <- round(rnorm(n, mean = 130, sd = 20))
+  CholesterolLevel <- round(rnorm(n, mean = 200, sd = 40))
+  HospitalStayDays <- round(rexp(n, rate = 1 / 4)) + 1
+  Diagnosis <- sample(
+    c("Diabetes", "Hypertension", "Heart Disease", "Asthma", "Other"),
+    n, replace = TRUE
+  )
+  
+  linear_pred <- -4.9 +
+    0.018 * Age +
+    0.012 * BloodPressure +
+    0.009 * CholesterolLevel +
+    0.06 * HospitalStayDays
+  prob_readmit <- 1 / (1 + exp(-linear_pred))
+  ReadmissionStatus <- ifelse(runif(n) < prob_readmit, "Yes", "No")
+  
+  df <- data.frame(
+    PatientID, Age, Gender, BloodPressure, CholesterolLevel,
+    HospitalStayDays, ReadmissionStatus, Diagnosis,
+    stringsAsFactors = FALSE
+  )
+  
+  messy_idx <- sample(seq_len(n), size = round(0.15 * n))
+  replacements <- c("Y", "N", "1", "0", "yes", "no")
+  df$ReadmissionStatus[messy_idx] <- sample(replacements, length(messy_idx), replace = TRUE)
+  df$ReadmissionStatus[messy_idx] <- ifelse(
+    df$ReadmissionStatus[messy_idx] %in% c("Y", "1", "yes"),
+    sample(c("Y", "1", "yes"), length(messy_idx), replace = TRUE),
+    sample(c("N", "0", "no"), length(messy_idx), replace = TRUE)
+  )
+  
+  set_na <- function(col, frac = 0.05) {
+    idx <- sample(seq_len(n), size = round(frac * n))
+    col[idx] <- NA
+    col
+  }
+  df$Age <- set_na(df$Age)
+  df$BloodPressure <- set_na(df$BloodPressure)
+  df$CholesterolLevel <- set_na(df$CholesterolLevel)
+  df$HospitalStayDays <- set_na(df$HospitalStayDays)
+  df$Gender <- set_na(df$Gender, 0.03)
+  df$Diagnosis <- set_na(df$Diagnosis, 0.03)
+  
+  bad_idx <- sample(seq_len(n), 4)
+  df$Age[bad_idx[1]] <- -5
+  df$BloodPressure[bad_idx[2]] <- 999
+  df$CholesterolLevel[bad_idx[3]] <- 5
+  df$HospitalStayDays[bad_idx[4]] <- -2
+  
+  dup_rows <- df[sample(seq_len(n), 5), ]
+  rbind(df, dup_rows)
+}
 
-cat("\nSelect the file healthcare_data.csv\n")
-healthcare_df <- read.csv(
-  file.choose(),
-  stringsAsFactors = FALSE
-)
+if (USE_OWN_DATA) {
+  data_path <- if (file.exists("healthcare_data.csv")) {
+    "healthcare_data.csv"
+  } else if (interactive()) {
+    file.choose()
+  } else {
+    stop("Dataset file not found: healthcare_data.csv")
+  }
+  healthcare_df <- read.csv(data_path, stringsAsFactors = FALSE)
+} else {
+  healthcare_df <- generate_healthcare_data(n = 300, seed = 42)
+  write.csv(healthcare_df, "outputs/healthcare_data_raw.csv", row.names = FALSE)
+}
 
-# Required columns check
 required_columns <- c(
   "PatientID", "Age", "Gender", "BloodPressure",
   "CholesterolLevel", "HospitalStayDays",
   "ReadmissionStatus", "Diagnosis"
 )
-
 missing_columns <- setdiff(required_columns, names(healthcare_df))
 if (length(missing_columns) > 0) {
-  stop(paste(
-    "Missing columns:",
-    paste(missing_columns, collapse = ", ")
-  ))
+  stop(paste("Missing columns:", paste(missing_columns, collapse = ", ")))
 }
 
-# Convert numerical columns to numeric
-numeric_columns <- c(
-  "PatientID", "Age", "BloodPressure",
-  "CholesterolLevel", "HospitalStayDays"
-)
-
+numeric_columns <- c("PatientID", "Age", "BloodPressure", "CholesterolLevel", "HospitalStayDays")
 healthcare_df[numeric_columns] <- lapply(
   healthcare_df[numeric_columns],
   function(x) as.numeric(as.character(x))
 )
 
-
-# ------------------------------------------------------------
-# 1. DATASET INFORMATION
-# ------------------------------------------------------------
-
-cat("\n========== DATASET INFORMATION ==========\n")
-cat("Total Rows:", nrow(healthcare_df), "\n")
-cat("Total Columns:", ncol(healthcare_df), "\n")
-
-cat("\nDataset Dimensions:\n")
+# 2. EXPLORATION 
 print(dim(healthcare_df))
-
-cat("\nDataset Structure:\n")
-str(healthcare_df)
-
-cat("\nFirst Six Records:\n")
 print(head(healthcare_df))
-
-cat("\nDataset Summary:\n")
 print(summary(healthcare_df))
-
-variable_info <- data.frame(
-  Variable = required_columns,
-  Meaning = c(
-    "Unique patient identification number",
-    "Patient age in years",
-    "Patient gender",
-    "Recorded blood pressure value",
-    "Recorded cholesterol level",
-    "Number of hospital stay days",
-    "Readmission status",
-    "Patient recorded diagnosis"
-  ),
-  DataType = sapply(
-    healthcare_df[required_columns],
-    function(x) class(x)[1]
-  )
-)
-
-cat("\nVariable Description:\n")
-print(variable_info)
-
-
-# ------------------------------------------------------------
-# 2. DATA EXPLORATION
-# ------------------------------------------------------------
-
-cat("\n========== DATA EXPLORATION ==========\n")
-
-cat("\nGender Frequency:\n")
-print(table(healthcare_df$Gender, useNA = "ifany"))
-
-cat("\nDiagnosis Frequency:\n")
-print(table(healthcare_df$Diagnosis, useNA = "ifany"))
-
-cat("\nReadmission Status Frequency:\n")
-print(table(healthcare_df$ReadmissionStatus, useNA = "ifany"))
-
-cat("\nAge Summary:\n")
-print(summary(healthcare_df$Age))
-
-cat("\nBlood Pressure Summary:\n")
-print(summary(healthcare_df$BloodPressure))
-
-cat("\nCholesterol Summary:\n")
-print(summary(healthcare_df$CholesterolLevel))
-
-cat("\nHospital Stay Summary:\n")
-print(summary(healthcare_df$HospitalStayDays))
-
-
-# ------------------------------------------------------------
-# 3. DESCRIPTIVE STATISTICS
-# ------------------------------------------------------------
 
 get_mode <- function(x) {
   x <- x[!is.na(x)]
-
-  if (length(x) == 0) {
-    return(NA_real_)
-  }
-
+  if (length(x) == 0) return(NA_real_)
   values <- unique(x)
   values[which.max(tabulate(match(x, values)))]
 }
 
+# 3. DESCRIPTIVE STATISTICS
 desc_stats <- function(x) {
   x <- x[!is.na(x)]
-
   if (length(x) == 0) {
-    return(c(
-      Mean = NA_real_,
-      Median = NA_real_,
-      Mode = NA_real_,
-      Range = NA_real_,
-      Variance = NA_real_,
-      SD = NA_real_
-    ))
+    return(c(Mean = NA_real_, Median = NA_real_, Mode = NA_real_,
+             Range = NA_real_, Variance = NA_real_, SD = NA_real_))
   }
-
   c(
-    Mean = mean(x),
-    Median = median(x),
-    Mode = get_mode(x),
+    Mean = mean(x), Median = median(x), Mode = get_mode(x),
     Range = max(x) - min(x),
     Variance = if (length(x) > 1) var(x) else NA_real_,
     SD = if (length(x) > 1) sd(x) else NA_real_
@@ -181,32 +128,12 @@ numerical_data <- list(
   CholesterolLevel = healthcare_df$CholesterolLevel,
   HospitalStayDays = healthcare_df$HospitalStayDays
 )
+print(round(sapply(numerical_data, desc_stats), 2))
 
-cat("\n========== DESCRIPTIVE STATISTICS ==========\n")
-raw_statistics <- round(sapply(numerical_data, desc_stats), 2)
-print(raw_statistics)
-
-
-# ------------------------------------------------------------
 # 4. DATA CLEANING
-# ------------------------------------------------------------
-
-cat("\n========== DATA CLEANING ==========\n")
-
-cat("\nMissing Values Before Cleaning:\n")
-print(colSums(is.na(healthcare_df)))
-
-cat("\nExact Duplicate Rows Found:\n")
-print(sum(duplicated(healthcare_df)))
-
+# Step 1: Duplicate records remove karna
 healthcare_clean <- distinct(healthcare_df)
-
-cat("Rows Before Duplicate Removal:",
-    nrow(healthcare_df), "\n")
-cat("Rows After Duplicate Removal:",
-    nrow(healthcare_clean), "\n")
-
-# Standardize readmission labels
+# Step 2: ReadmissionStatus ke labels standardize karna
 status_text <- toupper(
   trimws(as.character(healthcare_clean$ReadmissionStatus))
 )
@@ -217,8 +144,7 @@ healthcare_clean$ReadmissionStatus <- case_when(
   status_text %in% c("N", "NO", "0") ~ "No",
   TRUE ~ "Unknown"
 )
-
-# Clean Gender and Diagnosis labels
+# Step 3: Gender aur Diagnosis ki extra spaces remove karna
 healthcare_clean$Gender <- trimws(
   as.character(healthcare_clean$Gender)
 )
@@ -226,7 +152,7 @@ healthcare_clean$Gender <- trimws(
 healthcare_clean$Diagnosis <- trimws(
   as.character(healthcare_clean$Diagnosis)
 )
-
+# Step 4: Gender aur Diagnosis ki missing values ko Unknown banana
 healthcare_clean$Gender[
   is.na(healthcare_clean$Gender) |
     healthcare_clean$Gender == ""
@@ -236,41 +162,42 @@ healthcare_clean$Diagnosis[
   is.na(healthcare_clean$Diagnosis) |
     healthcare_clean$Diagnosis == ""
 ] <- "Unknown"
-
-cat("\nReadmission Status After Standardization:\n")
-print(table(healthcare_clean$ReadmissionStatus))
-
-# Identify invalid values using the project's assumed ranges
+# Step 5: Invalid numerical values ko NA banana
 healthcare_clean <- healthcare_clean %>%
   mutate(
     Age = ifelse(Age <= 0 | Age > 120, NA, Age),
+    
     BloodPressure = ifelse(
       BloodPressure < 50 | BloodPressure > 250,
       NA, BloodPressure
     ),
+    
     CholesterolLevel = ifelse(
       CholesterolLevel < 100 | CholesterolLevel > 400,
       NA, CholesterolLevel
     ),
+    
     HospitalStayDays = ifelse(
       HospitalStayDays < 1,
       NA, HospitalStayDays
     )
   )
-
-cat("\nMissing Values After Invalid-Value Check:\n")
+# Step 6: Cleaning results check karna
+cat("Data dimensions after removing duplicates:\n")
+print(dim(healthcare_clean))
+cat("\nMissing values after cleaning:\n")
 print(colSums(is.na(healthcare_clean)))
+cat("\nReadmission Status:\n")
+print(table(healthcare_clean$ReadmissionStatus))
 
-# Fill missing numerical values with median
+# 5. DATA PREPROCESSING
+# Step 1: Median imputation function banana
 impute_median <- function(x) {
-  if (all(is.na(x))) {
-    return(x)
-  }
-
+  if (all(is.na(x))) return(x)
   x[is.na(x)] <- median(x, na.rm = TRUE)
-  x
+  return(x)
 }
-
+# Step 2: Numerical columns ki missing values fill karna
 healthcare_clean <- healthcare_clean %>%
   mutate(
     Age = impute_median(Age),
@@ -278,48 +205,51 @@ healthcare_clean <- healthcare_clean %>%
     CholesterolLevel = impute_median(CholesterolLevel),
     HospitalStayDays = impute_median(HospitalStayDays)
   )
-
-cat("\nMissing Values After Cleaning:\n")
-print(colSums(is.na(healthcare_clean)))
-
-
-# ------------------------------------------------------------
-# 5. DATA PREPROCESSING
-# ------------------------------------------------------------
-
-healthcare_clean$Gender <- factor(healthcare_clean$Gender)
-healthcare_clean$Diagnosis <- factor(healthcare_clean$Diagnosis)
-
+# Step 3: Categorical variables ko factors mein convert karna
+healthcare_clean$Gender <- factor(
+  healthcare_clean$Gender
+)
+healthcare_clean$Diagnosis <- factor(
+  healthcare_clean$Diagnosis
+)
 healthcare_clean$ReadmissionStatus <- factor(
   healthcare_clean$ReadmissionStatus,
   levels = c("No", "Yes", "Unknown")
 )
+# Step 4: Preprocessing results check karna
+cat("Missing values after preprocessing:\n")
+print(colSums(is.na(healthcare_clean)))
+cat("\nGender categories:\n")
+print(table(healthcare_clean$Gender))
+cat("\nDiagnosis categories:\n")
+print(table(healthcare_clean$Diagnosis))
+cat("\nReadmission Status categories:\n")
+print(table(healthcare_clean$ReadmissionStatus))
 
-cat("\nData Types After Preprocessing:\n")
-str(healthcare_clean)
-
-
-# ------------------------------------------------------------
 # 6. DATA TRANSFORMATION
-# ------------------------------------------------------------
-
+# Step 1: Safe Z-score function banana
 safe_zscore <- function(x) {
-  if (all(is.na(x))) {
-    return(x)
-  }
-
-  if (length(na.omit(x)) < 2 || sd(x, na.rm = TRUE) == 0) {
+  # Check karna ke column mein valid values hain ya nahi
+  if (
+    all(is.na(x)) ||
+    length(na.omit(x)) < 2 ||
+    sd(x, na.rm = TRUE) == 0
+  ) {
     return(rep(NA_real_, length(x)))
   }
-
-  as.numeric(scale(x))
+  # Z-score calculate karna
+  return(as.numeric(scale(x)))
 }
-
+# Step 2: New transformed dataset banana
 healthcare_transformed <- healthcare_clean %>%
   mutate(
+    # Blood Pressure ka Z-score
     BP_z = safe_zscore(BloodPressure),
+    # Cholesterol ka Z-score
     Chol_z = safe_zscore(CholesterolLevel),
+    # Dono Z-scores ka average Risk Score
     RiskScore = round((BP_z + Chol_z) / 2, 3),
+    # Age ke basis par patients ko groups mein divide karna
     AgeGroup = factor(
       case_when(
         Age < 35 ~ "Young Adult",
@@ -327,547 +257,244 @@ healthcare_transformed <- healthcare_clean %>%
         Age >= 60 ~ "Senior",
         TRUE ~ NA_character_
       ),
-      levels = c("Young Adult", "Middle-Aged", "Senior")
+      # Age groups ka order set karna
+      levels = c(
+        "Young Adult",
+        "Middle-Aged",
+        "Senior"
+      )
     )
   )
-
-cat("\n========== TRANSFORMED DATA ==========\n")
+# Step 3: Transformed data display karna
+cat("Transformed Dataset:\n")
 print(head(healthcare_transformed))
+cat("\nAge Groups:\n")
+print(table(healthcare_transformed$AgeGroup))
+cat("\nRisk Score Summary:\n")
+print(summary(healthcare_transformed$RiskScore))
+# Step 4: Transformed dataset CSV mein save karna
+write.csv(
+  healthcare_transformed,
+  "healthcare_transformed_data.csv",
+  row.names = FALSE
+)
+cat("\nTransformed dataset saved successfully!\n")
 
-cat("\nPatient Count by Age Group:\n")
-print(table(healthcare_transformed$AgeGroup, useNA = "ifany"))
-
-
-# ------------------------------------------------------------
-# 7. MIDTERM DATA VISUALIZATION
-# ------------------------------------------------------------
-
+# 7. DATA VISUALIZATION
 # Plot 1: Age distribution
 hist(
   healthcare_transformed$Age,
   main = "Distribution of Patient Ages",
-  xlab = "Age (Years)",
-  ylab = "Frequency",
-  col = "lightblue",
-  border = "black"
+  xlab = "Age (Years)", ylab = "Frequency",
+  col = "lightblue", border = "black"
 )
-
 # Plot 2: Age versus hospital stay
 plot(
-  healthcare_transformed$Age,
-  healthcare_transformed$HospitalStayDays,
+  healthcare_transformed$Age, healthcare_transformed$HospitalStayDays,
   main = "Patient Age vs. Hospital Stay Duration",
-  xlab = "Age (Years)",
-  ylab = "Hospital Stay (Days)",
-  col = "darkred",
-  pch = 19
+  xlab = "Age (Years)", ylab = "Hospital Stay (Days)",
+  col = "darkred", pch = 19
 )
-
 # Plot 3: Cholesterol by readmission status
 boxplot(
-  CholesterolLevel ~ ReadmissionStatus,
-  data = healthcare_transformed,
+  CholesterolLevel ~ ReadmissionStatus, data = healthcare_transformed,
   main = "Cholesterol Levels by Readmission Status",
-  xlab = "Readmission Status",
-  ylab = "Cholesterol Level",
+  xlab = "Readmission Status", ylab = "Cholesterol Level",
   col = "orange"
 )
-
 # Plot 4: Number of patients by diagnosis
+par(mar = c(8, 4, 4, 2) + 0.1)
 barplot(
   table(healthcare_transformed$Diagnosis),
   main = "Number of Patients by Diagnosis",
-  xlab = "Diagnosis",
   ylab = "Number of Patients",
-  col = "lightgreen",
-  las = 2
+  col = "lightgreen", las = 2
 )
+mtext("Diagnosis", side = 1, line = 6.5)
+par(mar = c(5, 4, 4, 2) + 0.1)
 
-
-# ------------------------------------------------------------
-# 8. MIDTERM PROJECT RESULTS
-# ------------------------------------------------------------
-
-cat("\n========== PROJECT RESULTS ==========\n")
-
-cat("Original Rows:", nrow(healthcare_df), "\n")
-cat("Rows After Duplicate Removal:",
-    nrow(distinct(healthcare_df)), "\n")
-cat("Final Cleaned Rows:", nrow(healthcare_clean), "\n")
-cat("Columns in Cleaned Dataset:", ncol(healthcare_clean), "\n")
-
-clean_numerical_data <- list(
-  Age = healthcare_clean$Age,
-  BloodPressure = healthcare_clean$BloodPressure,
-  CholesterolLevel = healthcare_clean$CholesterolLevel,
-  HospitalStayDays = healthcare_clean$HospitalStayDays
-)
-
-cat("\nDescriptive Statistics After Cleaning:\n")
-clean_statistics <- round(sapply(clean_numerical_data, desc_stats), 2)
-print(clean_statistics)
-
-cat("\nFinal Gender Counts:\n")
-print(table(healthcare_clean$Gender, useNA = "ifany"))
-
-cat("\nFinal Diagnosis Counts:\n")
-print(table(healthcare_clean$Diagnosis, useNA = "ifany"))
-
-cat("\nFinal Readmission Status Counts:\n")
-print(table(healthcare_clean$ReadmissionStatus, useNA = "ifany"))
-
-cat("\nFinal Age Group Counts:\n")
-print(table(healthcare_transformed$AgeGroup, useNA = "ifany"))
-
-cat("\nAverage Patient Age:",
-    round(mean(healthcare_clean$Age, na.rm = TRUE), 2), "\n")
-cat("Average Blood Pressure:",
-    round(mean(healthcare_clean$BloodPressure, na.rm = TRUE), 2), "\n")
-cat("Average Cholesterol Level:",
-    round(mean(healthcare_clean$CholesterolLevel, na.rm = TRUE), 2), "\n")
-cat("Average Hospital Stay:",
-    round(mean(healthcare_clean$HospitalStayDays, na.rm = TRUE), 2), "\n")
-
-
-# ============================================================
-# 9. FINAL PROJECT - INTRODUCTION TO MACHINE LEARNING
-# ============================================================
-
-cat("\n========================================\n")
-cat("FINAL PROJECT - MACHINE LEARNING\n")
-cat("========================================\n")
-
-cat("\nMachine Learning Type: Supervised Learning\n")
-cat("Problem Type: Binary Classification\n")
-cat("Target Variable: ReadmissionStatus\n")
-cat("Classes: No and Yes\n")
-
-cat("\nObjective:\n")
-cat("To investigate whether patient information can help classify\n")
-cat("the readmission status as No or Yes.\n")
-
-cat("\nImportant Dataset Limitation:\n")
-cat("This dataset is synthetically generated for educational use.\n")
-cat("The readmission labels were randomly assigned during dataset\n")
-cat("generation. Therefore, strong predictive relationships may not\n")
-cat("exist, and model results must be interpreted cautiously.\n")
-
-
-# ============================================================
-# 10. DATASET PREPARATION FOR MACHINE LEARNING
-# ============================================================
-
-# Keep only valid binary target classes
+# 8. MACHINE LEARNING MODELS
 ml_data <- healthcare_clean %>%
   filter(ReadmissionStatus %in% c("No", "Yes")) %>%
-  select(
-    Age,
-    Gender,
-    BloodPressure,
-    CholesterolLevel,
-    HospitalStayDays,
-    Diagnosis,
-    ReadmissionStatus
-  ) %>%
-  droplevels()
+  select(Age, Gender, BloodPressure, CholesterolLevel,
+         HospitalStayDays, Diagnosis, ReadmissionStatus) %>%
+  droplevels() %>%
+  na.omit()
+ml_data$ReadmissionStatus <- factor(ml_data$ReadmissionStatus, levels = c("No", "Yes"))
 
-# Remove incomplete records if any remain
-ml_data <- na.omit(ml_data)
-
-# Set target class order
-ml_data$ReadmissionStatus <- factor(
-  ml_data$ReadmissionStatus,
-  levels = c("No", "Yes")
-)
-
-cat("\n========== MACHINE LEARNING DATA ==========\n")
-cat("Rows available for ML:", nrow(ml_data), "\n")
-cat("Input Features: Age, Gender, BloodPressure,")
-cat(" CholesterolLevel, HospitalStayDays, Diagnosis\n")
-cat("Target Variable: ReadmissionStatus\n")
-
-cat("\nTarget Class Distribution:\n")
-print(table(ml_data$ReadmissionStatus))
-
-cat("\nPatientID is excluded because it is only a unique identifier.\n")
-cat("BP_z, Chol_z and RiskScore are excluded to avoid unnecessary\n")
-cat("duplicate representations of the original measurements.\n")
-
-# Stratified 80 percent training and 20 percent testing split
 set.seed(123)
-
 no_rows <- which(ml_data$ReadmissionStatus == "No")
 yes_rows <- which(ml_data$ReadmissionStatus == "Yes")
-
-train_no <- sample(
-  no_rows,
-  size = floor(0.80 * length(no_rows))
-)
-
-train_yes <- sample(
-  yes_rows,
-  size = floor(0.80 * length(yes_rows))
-)
-
-train_rows <- sort(c(train_no, train_yes))
+train_rows <- sort(c(
+  sample(no_rows, size = floor(0.80 * length(no_rows))),
+  sample(yes_rows, size = floor(0.80 * length(yes_rows)))
+))
 test_rows <- setdiff(seq_len(nrow(ml_data)), train_rows)
 
 train_data <- ml_data[train_rows, ]
 test_data <- ml_data[test_rows, ]
 
-cat("\nTraining Rows:", nrow(train_data), "\n")
-cat("Testing Rows:", nrow(test_data), "\n")
-
-cat("\nTraining Class Distribution:\n")
+cat("\nTrain rows:", nrow(train_data), "| Test rows:", nrow(test_data), "\n")
 print(table(train_data$ReadmissionStatus))
-
-cat("\nTesting Class Distribution:\n")
 print(table(test_data$ReadmissionStatus))
-
-# Both classes must be present in training data
-if (length(unique(train_data$ReadmissionStatus)) < 2) {
-  stop("Training data must contain both No and Yes classes.")
-}
-
-
-# ============================================================
-# 11. MODEL 1 - LOGISTIC REGRESSION
-# ============================================================
-
-cat("\n========== MODEL 1: LOGISTIC REGRESSION ==========\n")
-
-cat("Logistic Regression is a classification algorithm.\n")
-cat("It estimates the probability of a record belonging to a class.\n")
-cat("It is used here to classify patient readmission status.\n")
 
 logistic_model <- glm(
   ReadmissionStatus ~ Age + Gender + BloodPressure +
     CholesterolLevel + HospitalStayDays + Diagnosis,
-  data = train_data,
-  family = binomial
+  data = train_data, family = binomial
 )
-
-cat("\nLogistic Regression Model Summary:\n")
+logistic_probs <- predict(logistic_model, newdata = test_data, type = "response")
+logistic_preds <- factor(ifelse(logistic_probs >= 0.5, "Yes", "No"), levels = c("No", "Yes"))
 print(summary(logistic_model))
-
-logistic_probabilities <- predict(
-  logistic_model,
-  newdata = test_data,
-  type = "response"
-)
-
-logistic_predictions <- ifelse(
-  logistic_probabilities >= 0.5,
-  "Yes",
-  "No"
-)
-
-logistic_predictions <- factor(
-  logistic_predictions,
-  levels = c("No", "Yes")
-)
-
-cat("\nLogistic Regression Predictions:\n")
-print(data.frame(
-  Actual = test_data$ReadmissionStatus,
-  Predicted = logistic_predictions,
-  Probability_Yes = round(logistic_probabilities, 3)
-))
-
-
-# ============================================================
-# 12. MODEL 2 - DECISION TREE
-# ============================================================
-
-cat("\n========== MODEL 2: DECISION TREE ==========\n")
-
-cat("A Decision Tree makes predictions using a sequence of\n")
-cat("feature-based decision rules. It can model non-linear patterns\n")
-cat("and is relatively easy to interpret.\n")
 
 decision_tree_model <- rpart(
   ReadmissionStatus ~ Age + Gender + BloodPressure +
     CholesterolLevel + HospitalStayDays + Diagnosis,
-  data = train_data,
-  method = "class",
-  control = rpart.control(
-    minsplit = 10,
-    cp = 0.01
-  )
+  data = train_data, method = "class",
+  control = rpart.control(minsplit = 10, cp = 0.01)
 )
-
-cat("\nDecision Tree Model:\n")
-print(decision_tree_model)
-
-tree_predictions <- predict(
-  decision_tree_model,
-  newdata = test_data,
-  type = "class"
-)
-
-tree_predictions <- factor(
-  as.character(tree_predictions),
+tree_preds <- factor(
+  as.character(predict(decision_tree_model, newdata = test_data, type = "class")),
   levels = c("No", "Yes")
 )
 
-cat("\nDecision Tree Predictions:\n")
-print(data.frame(
-  Actual = test_data$ReadmissionStatus,
-  Predicted = tree_predictions
-))
-
-
-# ============================================================
-# 13. MODEL EVALUATION
-# ============================================================
-
-# Function to calculate classification measures
 calculate_metrics <- function(actual, predicted) {
-
   actual <- factor(actual, levels = c("No", "Yes"))
   predicted <- factor(predicted, levels = c("No", "Yes"))
-
-  cm <- table(
-    Actual = actual,
-    Predicted = predicted
-  )
-
-  true_negative <- cm["No", "No"]
-  false_positive <- cm["No", "Yes"]
-  false_negative <- cm["Yes", "No"]
-  true_positive <- cm["Yes", "Yes"]
-
-  accuracy <- (true_positive + true_negative) / sum(cm)
-
-  precision <- if ((true_positive + false_positive) == 0) {
-    0
-  } else {
-    true_positive / (true_positive + false_positive)
-  }
-
-  recall <- if ((true_positive + false_negative) == 0) {
-    0
-  } else {
-    true_positive / (true_positive + false_negative)
-  }
-
-  f1_score <- if ((precision + recall) == 0) {
-    0
-  } else {
-    2 * precision * recall / (precision + recall)
-  }
-
+  cm <- table(Actual = actual, Predicted = predicted)
+  
+  tn <- cm["No", "No"]
+  fp <- cm["No", "Yes"]
+  fn <- cm["Yes", "No"]
+  tp <- cm["Yes", "Yes"]
+  
+  accuracy <- (tp + tn) / sum(cm)
+  precision <- if ((tp + fp) == 0) 0 else tp / (tp + fp)
+  recall <- if ((tp + fn) == 0) 0 else tp / (tp + fn)
+  f1 <- if ((precision + recall) == 0) 0 else 2 * precision * recall / (precision + recall)
+  
   list(
     confusion_matrix = cm,
-    metrics = c(
-      Accuracy = accuracy,
-      Precision = precision,
-      Recall = recall,
-      F1_Score = f1_score
-    )
+    metrics = c(Accuracy = accuracy, Precision = precision, Recall = recall, F1_Score = f1)
   )
 }
 
-logistic_results <- calculate_metrics(
-  test_data$ReadmissionStatus,
-  logistic_predictions
-)
+logistic_results <- calculate_metrics(test_data$ReadmissionStatus, logistic_preds)
+tree_results <- calculate_metrics(test_data$ReadmissionStatus, tree_preds)
 
-tree_results <- calculate_metrics(
-  test_data$ReadmissionStatus,
-  tree_predictions
-)
-
-cat("\n========== LOGISTIC REGRESSION CONFUSION MATRIX ==========\n")
+cat("\nLogistic Regression Confusion Matrix:\n")
 print(logistic_results$confusion_matrix)
-
-cat("\n========== DECISION TREE CONFUSION MATRIX ==========\n")
+cat("\nDecision Tree Confusion Matrix:\n")
 print(tree_results$confusion_matrix)
 
 comparison_table <- data.frame(
   Model = c("Logistic Regression", "Decision Tree"),
-  Accuracy = c(
-    logistic_results$metrics["Accuracy"],
-    tree_results$metrics["Accuracy"]
-  ),
-  Precision = c(
-    logistic_results$metrics["Precision"],
-    tree_results$metrics["Precision"]
-  ),
-  Recall = c(
-    logistic_results$metrics["Recall"],
-    tree_results$metrics["Recall"]
-  ),
-  F1_Score = c(
-    logistic_results$metrics["F1_Score"],
-    tree_results$metrics["F1_Score"]
-  )
+  Accuracy = c(logistic_results$metrics["Accuracy"], tree_results$metrics["Accuracy"]),
+  Precision = c(logistic_results$metrics["Precision"], tree_results$metrics["Precision"]),
+  Recall = c(logistic_results$metrics["Recall"], tree_results$metrics["Recall"]),
+  F1_Score = c(logistic_results$metrics["F1_Score"], tree_results$metrics["F1_Score"])
 )
-
 comparison_table[, 2:5] <- round(comparison_table[, 2:5], 3)
-
-cat("\n========== MODEL PERFORMANCE COMPARISON ==========\n")
 print(comparison_table)
 
+# 9. K-MEANS CLUSTERING (UNSUPERVISED MACHINE LEARNING)
+# K-Means groups patients using numeric healthcare measurements.
+# Scaling is important because the variables use different units.
+clustering_data <- healthcare_clean %>%
+  select(PatientID, Age, BloodPressure, CholesterolLevel, HospitalStayDays) %>%
+  na.omit()
 
-# ============================================================
-# 14. MACHINE LEARNING VISUALIZATIONS
-# ============================================================
+clustering_features <- clustering_data %>%
+  select(Age, BloodPressure, CholesterolLevel, HospitalStayDays)
+# Standardize the variables so that no single measurement dominates.
+clustering_scaled <- scale(clustering_features)
+# Elbow method: calculate within-cluster sum of squares for k = 1 to 10.
+set.seed(123)
+max_k <- min(10, nrow(clustering_scaled) - 1)
+wss <- sapply(1:max_k, function(k) {
+  kmeans(clustering_scaled, centers = k, nstart = 25)$tot.withinss
+})
 
-# Visualization 1: Model accuracy comparison
-accuracy_values <- c(
-  logistic_results$metrics["Accuracy"],
-  tree_results$metrics["Accuracy"]
+plot(
+  1:max_k, wss,
+  type = "b", pch = 19,
+  main = "Elbow Method for K-Means Clustering",
+  xlab = "Number of Clusters (K)",
+  ylab = "Total Within-Cluster Sum of Squares"
 )
+# Three clusters are used to create three patient groups.
+# Cluster numbers are algorithmic labels, not medical diagnoses.
+set.seed(123)
+kmeans_model <- kmeans(clustering_scaled, centers = 3, nstart = 25)
+clustering_results <- clustering_data
+clustering_results$Cluster <- factor(kmeans_model$cluster)
+cat("\nK-Means Cluster Sizes:\n")
+print(kmeans_model$size)
+cat("\nK-Means Cluster Centers (standardized values):\n")
+print(round(kmeans_model$centers, 3))
+# Summarize the original measurements for each cluster.
+cluster_summary <- clustering_results %>%
+  group_by(Cluster) %>%
+  summarise(
+    PatientCount = n(),
+    AverageAge = round(mean(Age), 2),
+    AverageBloodPressure = round(mean(BloodPressure), 2),
+    AverageCholesterol = round(mean(CholesterolLevel), 2),
+    AverageHospitalStay = round(mean(HospitalStayDays), 2),
+    .groups = "drop"
+  )
+
+cat("\nK-Means Cluster Summary:\n")
+print(cluster_summary)
+
+# 10. ML PLOTS
+metric_matrix <- as.matrix(comparison_table[, c("Accuracy", "Precision", "Recall", "F1_Score")])
+rownames(metric_matrix) <- comparison_table$Model
 
 barplot(
-  accuracy_values,
-  names.arg = c("Logistic Regression", "Decision Tree"),
-  main = "Accuracy Comparison of ML Models",
-  xlab = "Machine Learning Models",
-  ylab = "Accuracy",
-  ylim = c(0, 1),
-  col = c("skyblue", "lightgreen"),
-  las = 1
+  t(metric_matrix),
+  beside = TRUE,
+  main = "Metrics Comparison of ML Models",
+  xlab = "Models", ylab = "Score",
+  ylim = c(0, 1.15), col = c("skyblue", "lightgreen", "salmon", "gold"),
+  legend.text = c("Accuracy", "Precision", "Recall", "F1_Score"),
+  args.legend = list(x = "topright", bty = "n", cex = 0.8)
 )
 
-# Visualization 2: Logistic Regression confusion matrix
-logistic_cm <- logistic_results$confusion_matrix
-
-image(
-  x = 1:2,
-  y = 1:2,
-  z = t(logistic_cm),
-  axes = FALSE,
-  col = heat.colors(20),
-  main = "Logistic Regression Confusion Matrix",
-  xlab = "Actual Class",
-  ylab = "Predicted Class"
-)
-
-axis(1, at = 1:2, labels = c("No", "Yes"))
-axis(2, at = 1:2, labels = c("No", "Yes"))
-text(
-  rep(1:2, each = 2),
-  rep(1:2, times = 2),
-  labels = as.vector(logistic_cm),
-  cex = 1.4
-)
-
-# Visualization 3: Decision Tree
-plot(
-  decision_tree_model,
-  uniform = TRUE,
-  main = "Decision Tree for Readmission Classification"
-)
-text(
-  decision_tree_model,
-  use.n = TRUE,
-  all = TRUE,
-  cex = 0.7
-)
-
-# Visualization 4: Decision Tree confusion matrix
-tree_cm <- tree_results$confusion_matrix
-
-image(
-  x = 1:2,
-  y = 1:2,
-  z = t(tree_cm),
-  axes = FALSE,
-  col = heat.colors(20),
-  main = "Decision Tree Confusion Matrix",
-  xlab = "Actual Class",
-  ylab = "Predicted Class"
-)
-
-axis(1, at = 1:2, labels = c("No", "Yes"))
-axis(2, at = 1:2, labels = c("No", "Yes"))
-text(
-  rep(1:2, each = 2),
-  rep(1:2, times = 2),
-  labels = as.vector(tree_cm),
-  cex = 1.4
-)
-
-
-# ============================================================
-# 15. RESULTS AND DISCUSSION
-# ============================================================
-
-cat("\n========== FINAL RESULTS AND DISCUSSION ==========\n")
-print(comparison_table)
-
-if (logistic_results$metrics["Accuracy"] >
-    tree_results$metrics["Accuracy"]) {
-
-  better_model <- "Logistic Regression"
-
-} else if (tree_results$metrics["Accuracy"] >
-           logistic_results$metrics["Accuracy"]) {
-
-  better_model <- "Decision Tree"
-
-} else {
-
-  better_model <- "Both models have equal accuracy"
+plot(decision_tree_model, uniform = TRUE, main = "Decision Tree")
+if (nrow(decision_tree_model$frame) > 1) {
+  text(decision_tree_model, use.n = TRUE, all = TRUE, cex = 0.7)
 }
+# Visualize patient clusters using Blood Pressure and Cholesterol.
+plot(
+  clustering_scaled[, "BloodPressure"],
+  clustering_scaled[, "CholesterolLevel"],
+  col = as.integer(clustering_results$Cluster),
+  pch = 19,
+  main = "K-Means Patient Clusters",
+  xlab = "Standardized Blood Pressure",
+  ylab = "Standardized Cholesterol"
+)
+legend(
+  "topright",
+  legend = levels(clustering_results$Cluster),
+  col = seq_along(levels(clustering_results$Cluster)),
+  pch = 19,
+  title = "Cluster"
+)
 
-cat("\nModel with higher test accuracy:", better_model, "\n")
-
-cat("\nInterpretation:\n")
-cat("Accuracy represents the proportion of correct predictions.\n")
-cat("Precision measures how many predicted Yes cases were correct.\n")
-cat("Recall measures how many actual Yes cases were identified.\n")
-cat("F1-Score combines precision and recall.\n")
-
-cat("\nLimitations:\n")
-cat("1. The dataset contains only a small number of patient records.\n")
-cat("2. The dataset is synthetically generated for coursework.\n")
-cat("3. Readmission labels were randomly generated, so meaningful\n")
-cat("   predictive patterns may be weak or absent.\n")
-cat("4. Results can change because of the small test set.\n")
-cat("5. These models are educational examples, not clinical tools.\n")
-
-cat("\nFuture Work:\n")
-cat("A larger real-world approved dataset with clinically relevant\n")
-cat("variables could be used to investigate readmission patterns.\n")
-cat("Additional models and validation methods could also be tested.\n")
-
-
-# ============================================================
-# 16. SAVE FINAL OUTPUTS
-# ============================================================
-
+# 11. SAVE CSV OUTPUTS
+write.csv(healthcare_clean, "outputs/healthcare_cleaned_data.csv", row.names = FALSE)
+write.csv(comparison_table, "outputs/healthcare_model_comparison.csv", row.names = FALSE)
 write.csv(
-  healthcare_clean,
-  "healthcare_cleaned_data.csv",
+  data.frame(
+    Actual = test_data$ReadmissionStatus,
+    Logistic_Regression = logistic_preds,
+    Decision_Tree = tree_preds
+  ),
+  "outputs/healthcare_model_predictions.csv",
   row.names = FALSE
 )
-
-write.csv(
-  comparison_table,
-  "healthcare_model_comparison.csv",
-  row.names = FALSE
-)
-
-prediction_output <- data.frame(
-  Actual = test_data$ReadmissionStatus,
-  Logistic_Regression = logistic_predictions,
-  Decision_Tree = tree_predictions
-)
-
-write.csv(
-  prediction_output,
-  "healthcare_model_predictions.csv",
-  row.names = FALSE
-)
-
-cat("\nFiles saved in the current working directory:\n")
-cat("1. healthcare_cleaned_data.csv\n")
-cat("2. healthcare_model_comparison.csv\n")
-cat("3. healthcare_model_predictions.csv\n")
-
-cat("\n========================================\n")
-cat("COMPLETE HEALTHCARE FINAL PROJECT FINISHED\n")
-cat("========================================\n")
+# Save K-Means patient assignments and cluster summary.
+write.csv(clustering_results, "outputs/healthcare_kmeans_clusters.csv", row.names = FALSE)
+write.csv(cluster_summary, "outputs/healthcare_kmeans_cluster_summary.csv", row.names = FALSE)
